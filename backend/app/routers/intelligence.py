@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from app.auth import get_current_user, resolve_workspace
+from app.auth import ROLE_EDITOR, ROLE_VIEWER, get_current_user, resolve_workspace
 from app.database import get_db
 from app.models import AudienceSegment, Competitor, User
 from app.schemas import AudienceSegmentCreate, CompetitorCreate, CompetitorUpdate
@@ -16,7 +16,7 @@ def list_audience_segments(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_VIEWER)
     rows = db.query(AudienceSegment).filter(AudienceSegment.workspace_id == ws.id).order_by(AudienceSegment.id.asc()).all()
     segments = [
         {
@@ -75,7 +75,7 @@ def create_audience_segment(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_EDITOR)
     row = AudienceSegment(
         workspace_id=ws.id,
         name=payload.name.strip(),
@@ -117,7 +117,7 @@ def delete_audience_segment(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_EDITOR)
     row = db.query(AudienceSegment).filter(AudienceSegment.id == segment_id, AudienceSegment.workspace_id == ws.id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Audience segment not found.")
@@ -162,7 +162,7 @@ def list_competitors(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_VIEWER)
     rows = db.query(Competitor).filter(Competitor.workspace_id == ws.id).order_by(Competitor.id.desc()).all()
     return [_serialize_comp(r) for r in rows]
 
@@ -174,7 +174,7 @@ def create_competitor(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_EDITOR)
     insight = _generate_competitor_insight(payload.name, payload.strengths, payload.weaknesses, payload.engagement_rate)
     row = Competitor(
         workspace_id=ws.id,
@@ -207,7 +207,7 @@ def update_competitor(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_EDITOR)
     row = db.query(Competitor).filter(Competitor.id == comp_id, Competitor.workspace_id == ws.id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Competitor not found.")
@@ -232,7 +232,7 @@ def delete_competitor(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_EDITOR)
     row = db.query(Competitor).filter(Competitor.id == comp_id, Competitor.workspace_id == ws.id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Competitor not found.")

@@ -2,10 +2,11 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.auth import get_current_user, resolve_workspace
+from app.auth import ROLE_EDITOR, ROLE_VIEWER, get_current_user, resolve_workspace
 from app.database import get_db
 from app.models import Campaign, CampaignMetric, Notification, User
 from app.schemas import CampaignCreate, CampaignMetricCreate, CampaignUpdate
+from app.services.ad_connectors import list_connector_statuses
 from app.services.analytics import (
     compute_kpis_from_totals,
     generate_simulated_series_for_campaign,
@@ -25,7 +26,7 @@ def list_campaigns(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_VIEWER)
     query = db.query(Campaign).filter(Campaign.workspace_id == ws.id)
     if status_filter and status_filter.lower() != "all":
         query = query.filter(Campaign.status == status_filter)
@@ -62,7 +63,7 @@ def create_campaign(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_EDITOR)
     if payload.end_date < payload.start_date:
         raise HTTPException(status_code=400, detail="End date must be on or after start date.")
     c = Campaign(
@@ -104,6 +105,16 @@ def create_campaign(
     return serialize_campaign_with_metrics(c, metrics_rows)
 
 
+@router.get("/connectors")
+def get_ad_connectors(
+    workspace_id: int = Query(...),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_VIEWER)
+    return {"connectors": list_connector_statuses()}
+
+
 @router.get("/compare")
 def compare_campaigns(
     workspace_id: int = Query(...),
@@ -111,7 +122,7 @@ def compare_campaigns(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_VIEWER)
     id_list = [int(x) for x in ids.split(",") if x.strip().isdigit()]
     if not id_list:
         raise HTTPException(status_code=400, detail="Provide at least one valid campaign ID.")
@@ -130,7 +141,7 @@ def get_campaign_detail(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_VIEWER)
     c = db.query(Campaign).filter(Campaign.id == campaign_id, Campaign.workspace_id == ws.id).first()
     if not c:
         raise HTTPException(status_code=404, detail="Campaign not found.")
@@ -160,7 +171,7 @@ def update_campaign(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_EDITOR)
     c = db.query(Campaign).filter(Campaign.id == campaign_id, Campaign.workspace_id == ws.id).first()
     if not c:
         raise HTTPException(status_code=404, detail="Campaign not found.")
@@ -188,7 +199,7 @@ def toggle_campaign_status(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_EDITOR)
     c = db.query(Campaign).filter(Campaign.id == campaign_id, Campaign.workspace_id == ws.id).first()
     if not c:
         raise HTTPException(status_code=404, detail="Campaign not found.")
@@ -213,7 +224,7 @@ def add_campaign_metric(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_EDITOR)
     c = db.query(Campaign).filter(Campaign.id == campaign_id, Campaign.workspace_id == ws.id).first()
     if not c:
         raise HTTPException(status_code=404, detail="Campaign not found.")
@@ -242,7 +253,7 @@ def delete_campaign(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_EDITOR)
     c = db.query(Campaign).filter(Campaign.id == campaign_id, Campaign.workspace_id == ws.id).first()
     if not c:
         raise HTTPException(status_code=404, detail="Campaign not found.")

@@ -2,7 +2,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from app.auth import get_current_user, resolve_workspace
+from app.auth import ROLE_EDITOR, ROLE_VIEWER, get_current_user, resolve_workspace
 from app.database import get_db
 from app.models import CalendarEvent, Campaign, GeneratedContent, User
 from app.schemas import CalendarEventCreate, CalendarEventUpdate
@@ -41,7 +41,7 @@ def list_events(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_VIEWER)
     q = db.query(CalendarEvent).filter(CalendarEvent.workspace_id == ws.id)
     if platform and platform.lower() != "all":
         q = q.filter(CalendarEvent.platform == platform)
@@ -59,7 +59,7 @@ def create_event(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_EDITOR)
     _check_links(db, ws.id, payload.campaign_id, payload.content_id)
     # Never mark externally published without a real integration
     safe_status = payload.status if payload.status in ("Draft", "Scheduled", "Published", "Failed") else "Scheduled"
@@ -91,7 +91,7 @@ def update_event(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_EDITOR)
     row = db.query(CalendarEvent).filter(CalendarEvent.id == event_id, CalendarEvent.workspace_id == ws.id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Calendar event not found.")
@@ -113,7 +113,7 @@ def delete_event(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_EDITOR)
     row = db.query(CalendarEvent).filter(CalendarEvent.id == event_id, CalendarEvent.workspace_id == ws.id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Calendar event not found.")

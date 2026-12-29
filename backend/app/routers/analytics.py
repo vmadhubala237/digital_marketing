@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
-from app.auth import get_current_user, resolve_workspace
+from app.auth import ROLE_VIEWER, get_current_user, resolve_workspace
 from app.database import get_db
 from app.models import User
 from app.services.analytics import aggregate_analytics
@@ -22,7 +22,7 @@ def get_analytics(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_VIEWER)
     data = aggregate_analytics(db, ws.id, date_from, date_to, platform, campaign_id)
     k = data["kpis"]
     summary = (
@@ -44,7 +44,7 @@ def export_analytics_csv(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_VIEWER)
     data = aggregate_analytics(db, ws.id, date_from, date_to, platform, campaign_id)
     csv_text = build_csv_from_analytics(data)
     return Response(

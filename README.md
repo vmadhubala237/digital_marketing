@@ -1,120 +1,128 @@
 # MARKETMIND AI — Autonomous Digital Marketing Intelligence Platform
 
-**MARKETMIND AI** is a full-stack, commercial-grade SaaS web application for planning, creating, analyzing, and optimizing digital marketing campaigns using AI-powered intelligence and a real 8-agent orchestration workflow.
+**MARKETMIND AI** is a full-stack SaaS web application for planning, creating, analyzing, and optimizing digital marketing campaigns using an 8-agent orchestration pipeline, a deterministic Local Intelligence Engine, and optional Live LLM integrations (OpenAI, Google Gemini, or OpenAI-compatible APIs).
 
-> **Important Transparency Notes**
-> - **No External Advertising Accounts Connected:** This platform intentionally does **not** connect to real Google Ads, Meta Ads, or paid social APIs. All campaign operations stay safely inside your local workspace database.
-> - **Demo Data Clearly Labeled:** Initial demo records are flagged with `is_demo = true` and badged as **Simulated Demo Data**. You can load or clear demo data anytime in **Settings → Demo Data**.
-> - **AI Generation Modes:** Out of the box, all strategies, content generation, assistant replies, and multi-agent runs execute via an input-driven **Local Intelligence Engine** (zero paid API key required). To switch to a Live LLM, configure an **OpenAI**, **Google Gemini**, or **OpenAI-compatible** API key in **Settings → Integrations** (or `backend/.env`).
-> - **Human-in-the-Loop Safety:** Optimization recommendations and the Optimization Agent never modify budgets automatically; explicit user approval is required.
+> **Important Transparency & Deployment Notes**
+> - **No Live External Ad Accounts Connected:** This platform intentionally operates standalone without live Google Ads or Meta Marketing API connections. Extensible connector interfaces exist in `backend/app/services/ad_connectors.py`, while real campaign data can be imported via Google Ads / Meta Ads CSV, XLSX, or text-based tabular PDF exports in **Ad Report Analyzer**.
+> - **Core Enhanced Capabilities:**
+>   1. **Advanced Ad Report Analyzer (`/campaign-optimization`):** 6-stage pipeline (Upload CSV/XLSX/tabular PDF -> Preview & Manual Column Mapping -> Validation -> Automated 8-Agent AI Optimization -> Human Review with Approve/Edit/Reject/Outcome -> Report Comparison, PDF & CSV Export).
+>   2. **Advanced AI Content Studio (`/content`):** Platform-aware dynamic formats & input briefs across 8 platforms (`Search Ads`, `Instagram`, `Facebook`, `YouTube`, `LinkedIn`, `TikTok`, `Email`, `Blog / Web`), 3 languages (`English`, `Tanglish`, `Tamil`), 15 brand tones + secondary tones, `1/2/3/5` structured variations, Search Ads character bounds (`30`/`90`), `.md`/`.txt`/`.json` export, and calendar scheduling.
+>   3. **MARKETMIND Copilot (`GlobalAssistant`):** Authoritative project RAG knowledge base + strictly workspace-scoped live database analytics + persistent multi-session chat (`GET /api/assistant/config`, `/knowledge`, `/sessions`, `/history`, `POST /chat`).
+> - **Demo Data Clearly Labeled:** Demo records are flagged with `is_demo = true` and badged as **Simulated Demo Data**. Automatic demo seeding is controlled by `DEMO_MODE` (enabled in development, disabled by default when `APP_ENV=production`).
+> - **AI Generation Modes:** Out of the box, workflows run via the built-in **Local Intelligence Engine** (`local_engine` / `local_rag_engine`) without paid API keys. Configure OpenAI, Google Gemini, or an OpenAI-compatible endpoint in **Settings → Integrations** (encrypted at rest via Fernet) or `backend/.env`.
+> - **Human-in-the-Loop Safety:** Optimization recommendations and the Optimization Agent never auto-modify external advertising budgets; explicit `Admin`/`Manager` approval is enforced.
+> - **AWS / Jenkins Configuration Status:** `Jenkinsfile` and the AWS ECS Fargate architecture documented in `MARKETMIND_AI_Technical_Documentation.md` represent the **proposed** cloud deployment target and are not provisioned or deployed in this repository environment.
 
 ---
 
 ## Project Structure
 
 ```
-GEN-AI/
+digital_marketing/
 ├── backend/
-│   ├── app/
-│   │   ├── main.py              # FastAPI app, CORS, DB init & demo seeding
-│   │   ├── config.py            # Environment configuration
-│   │   ├── database.py          # SQLAlchemy engine (SQLite default, PostgreSQL-ready)
-│   │   ├── models.py            # All ORM models (16+ persistent tables)
-│   │   ├── schemas.py           # Pydantic request/response validation
-│   │   ├── auth.py              # PBKDF2-SHA256 hashing & JWT auth
-│   │   ├── seed.py              # Demo account + load/clear demo dataset helpers
-│   │   ├── services/
-│   │   │   ├── analytics.py     # Exact KPI formulas (CTR, CPC, CPM, CPA, CVR, ROAS, ROI)
-│   │   │   ├── ai_service.py    # Configurable Live LLM + Local Intelligence Engine
-│   │   │   ├── agents.py        # Real 8-agent orchestration pipeline + approval gates
-│   │   │   ├── optimizer.py     # Data-backed recommendation engine
-│   │   │   └── reports.py       # PDF (ReportLab) & CSV report exporters
-│   │   └── routers/             # Modular REST API routers (auth, workspace, dashboard, campaigns, studio, content, calendar, intelligence, analytics, optimization, agents, reports, assistant)
-│   ├── requirements.txt
-│   ├── .env.example
-│   └── run.py
+│   ├── alembic/                     # Alembic migration scripts (0001..0004)
+│   ├── alembic.ini                  # Alembic configuration
+│   ├── migrate.py                   # Safe migration runner with automatic SQLite backup
+│   ├── Dockerfile                   # Production backend container definition
+│   ├── .dockerignore
+│   ├── .env.example                 # Environment configuration template
+│   ├── requirements.txt             # Pinned Python dependencies
+│   ├── run.py                       # Local Uvicorn launcher
+│   ├── tests/                       # Pytest security, agent, report, content, copilot & E2E tests
+│   └── app/
+│       ├── main.py                  # FastAPI app, security headers, structured JSON logging
+│       ├── config.py                # Environment settings & production secret validation
+│       ├── security.py              # Fernet LLM secret encryption & sliding-window rate limiter
+│       ├── database.py              # SQLAlchemy engine, SQLite FK pragma, transaction rollback
+│       ├── models.py                # 22 persistent ORM models & composite indexes
+│       ├── schemas.py               # Pydantic v2 input validation schemas
+│       ├── auth.py                  # PBKDF2-SHA256 (310k iters), JWT + refresh tokens, RBAC
+│       ├── logging_config.py        # JSON structured request/application logging
+│       ├── seed.py                  # Demo dataset helpers (gated by DEMO_MODE)
+│       ├── services/
+│       │   ├── analytics.py         # KPI formulas (CTR, CPC, CPM, CPA, CVR, ROAS, ROI) & 30d forecast
+│       │   ├── ai_service.py        # Local Intelligence Engine + OpenAI/Gemini/Compatible adapters
+│       │   ├── agents.py            # 8-agent DAG orchestration, contracts, retries, timeouts, background runs
+│       │   ├── content_studio_engine.py # Platform-aware, multilingual (English/Tanglish/Tamil) content engine
+│       │   ├── copilot_kb.py        # Structured project documentation knowledge base & RAG retriever
+│       │   ├── copilot_service.py   # Project-aware + workspace-grounded MARKETMIND Copilot service
+│       │   ├── optimizer.py         # Data-backed recommendations with confidence & outcome tracking
+│       │   ├── report_optimizer.py  # CSV/XLSX/tabular PDF preview, column mapping & AI optimization rules
+│       │   ├── ad_connectors.py     # Extensible connector interface for future Google/Meta Ads APIs
+│       │   └── reports.py           # ReportLab PDF & formula-injection-safe CSV exporters
+│       └── routers/                 # 14 modular REST API routers (89 operations across 70 OpenAPI paths)
 ├── frontend/
-│   ├── src/
-│   │   ├── App.tsx              # Auth guard, theme, routing for all 12 modules + login + detail
-│   │   ├── index.css            # Tailwind v4 + Inter + Design Tokens (#101827, #14D9C5, #8B5CF6)
-│   │   ├── context/             # AuthContext, ThemeContext, ToastContext
-│   │   ├── lib/                 # Typed API client & formatting helpers
-│   │   ├── types/               # TypeScript interfaces
-│   │   ├── components/          # Sidebar, TopBar, AppShell, GlobalAssistant, reusable UI
-│   │   └── pages/               # Login + all 12 modules + Campaign Detail
-│   └── package.json
-├── start.ps1                    # Windows PowerShell launcher
+│   ├── Dockerfile                   # Multi-stage Node build + Nginx runtime
+│   ├── nginx.conf                   # SPA fallback & /api reverse proxy
+│   ├── .dockerignore
+│   ├── package.json
+│   └── src/
+│       ├── App.tsx                  # Auth guard, theme, routing across all modules
+│       ├── context/                 # AuthContext (with refresh/logout), ThemeContext, ToastContext
+│       ├── lib/                     # Typed API client with silent refresh & formatting helpers
+│       ├── types/                   # TypeScript interfaces
+│       ├── components/              # Sidebar, TopBar, AppShell, GlobalAssistant, reusable UI
+│       └── pages/                   # Login + 13 functional workspace modules + Campaign Detail
+├── docker-compose.yml               # Local multi-container stack (Postgres + Backend + Frontend)
+├── Jenkinsfile                      # Proposed 6-stage CI/CD pipeline (AWS ECR / ECS Fargate)
+├── MARKETMIND_AI_Technical_Documentation.md
+├── start.ps1                        # Windows PowerShell dev launcher
 └── README.md
 ```
 
 ---
 
-## Preloaded Business Demo Account
+## Security & Authentication Highlights
 
-- **Email:** `demo@marketmind.ai`
-- **Password:** `MarketMind2026!`
-
-You can also click **Create Business Account** on the login page to register your own company workspace.
+- **Strong Secret Enforcement:** No `.secret_key` file is shipped or written inside the repository. `APP_ENV=production` requires a `SECRET_KEY` of at least 32 non-placeholder characters at startup.
+- **Password Security:** PBKDF2-HMAC-SHA256 (`310,000` iterations, backward-compatible verification and transparent upgrade for legacy `120,000`-iteration hashes).
+- **JWT + Refresh Token Rotation:** Short-lived access tokens (`jti` + `sid` session binding) paired with hashed `UserSession` refresh tokens, refresh reuse detection, `/api/auth/logout` revocation, and `/api/auth/logout-all`.
+- **Workspace Isolation & Backend RBAC:** Multi-user workspace access via `Owner` (`Admin`) or `Active` `TeamMember` roles (`Admin`, `Manager`, `Marketer`, `Analyst`, `Viewer`). Non-members receive `404`; under-privileged members receive `403`.
+- **Encrypted LLM API Keys:** Workspace AI keys are encrypted at rest with Fernet (`cryptography`) and masked (`••••last4`) in API responses.
+- **Rate Limiting & Security Headers:** Sliding-window rate limits on `/api/auth/login` and `/api/auth/register`, plus `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, and `Cache-Control: no-store` on auth routes.
 
 ---
 
 ## Quick Start (Local Development)
 
-### Option 1: One-click Windows PowerShell launcher
-```powershell
-.\start.ps1
-```
-
-### Option 2: Manual Setup
-
-#### 1. Backend (FastAPI + SQLite)
+### 1. Backend Setup & Database Migration
 ```powershell
 cd backend
 python -m venv .venv
 .\.venv\Scripts\pip.exe install -r requirements.txt
-Copy-Item .env.example .env   # Optional: customize SECRET_KEY or LLM API key
+Copy-Item .env.example .env   # Configure SECRET_KEY, DEMO_MODE, or optional LLM keys
+.\.venv\Scripts\python.exe migrate.py
 .\.venv\Scripts\python.exe run.py
 ```
-Backend API runs at `http://127.0.0.1:8000` (Interactive OpenAPI docs: `http://127.0.0.1:8000/docs`).
+Backend API runs at `http://127.0.0.1:8000` (OpenAPI docs: `http://127.0.0.1:8000/docs`).
 
-#### 2. Frontend (React + TypeScript + Vite + Tailwind v4)
+> In development (`DEMO_MODE=true`), a preloaded demo workspace account (`demo@marketmind.ai` / `MarketMind2026!`) is seeded on startup. Set `APP_ENV=production` and `DEMO_MODE=false` for production deployments.
+
+### 2. Frontend Setup
 ```powershell
 cd frontend
 npm install
 npm run dev
 ```
-Frontend runs at `http://localhost:5173`.
+Frontend runs at `http://localhost:5173` and proxies `/api` to `http://127.0.0.1:8000`.
+
+### 3. Containerized Stack (Docker Compose)
+```bash
+cp backend/.env.example .env
+# Set POSTGRES_PASSWORD and a strong SECRET_KEY in .env
+docker compose up --build
+```
 
 ---
 
-## Modules Included
-
-1. **Business Account Login & Registration** (`/login`) — Sign in or register a new business account + workspace with optional demo data.
-2. **Overview Dashboard** (`/`) — 12 KPI cards, date/platform/campaign filters, performance trends, impressions & reach, engagement, conversions, platform comparison, budget utilization, health indicators, activities, AI recommendations.
-3. **AI Marketing Studio** (`/studio`) — Input-driven 14-section strategy generator with edit, save, regenerate, export JSON, and one-click Convert to Campaign.
-4. **Campaign Manager** (`/campaigns` & `/campaigns/:id`) — Full CRUD, category tabs, search/filter/sort, pause/resume, multi-campaign compare, daily metric logging, budget utilization, ad preview.
-5. **AI Content Studio** (`/content`) — All 13 content types, multi-variations, edit/copy/save/delete, platform preview, send straight to Content Calendar.
-6. **Content Calendar** (`/calendar`) — Monthly, Weekly & Daily views, drag-and-drop rescheduling, platform/campaign filters, status indicators (local scheduling notice).
-7. **Audience Intelligence** (`/audience`) — Demographics, age/gender/geo charts, active hours, personas, segment CRUD, targeting recommendations.
-8. **Competitor Research** (`/competitors`) — Competitor CRUD, SWOT matrix, engagement & Share-of-Voice comparison charts, AI competitive insights.
-9. **Marketing Analytics** (`/analytics`) — All 14 calculated KPIs, conversion funnel, platform comparison, trend charts, budget utilization, CSV export.
-10. **AI Optimization Engine** (`/optimization`) — Data-driven recommendations with problem, evidence, improvement, expected impact, priority, Accept/Reject/Mark Implemented workflow.
-11. **AI Agent Command Center** (`/agents`) — Master Orchestrator + 7 specialist agents passing context downstream, pipeline visualization, execution history, logs, retry, and human approval gate.
-12. **Reports** (`/reports`) — Generate 8 report categories, preview modal, download PDF (ReportLab) & CSV, report history, delete.
-13. **Settings** (`/settings`) — Profile, Workspace CRUD & switcher, Team invites/roles, Integrations & AI provider key configuration, Notifications, Security/Password, Subscription usage, Load/Clear Demo Data.
-14. **Global AI Marketing Assistant** — Floating context-aware copilot accessible from every screen with history, quick prompts, copy, and route shortcuts.
-
----
-
-## Testing Checklist
-
-To verify the production build and backend APIs:
+## Verification & Testing
 
 ```powershell
-# Frontend typecheck & production build
-cd frontend
-npm run build
+# Backend unit, security, migration, agent, report, and E2E API tests
+cd backend
+.\.venv\Scripts\python.exe -m pytest -v
 
-# Backend health & API smoke test (with backend running)
-curl http://127.0.0.1:8000/api/health
+# Frontend TypeScript check & production build
+cd ..\frontend
+npm run build
 ```

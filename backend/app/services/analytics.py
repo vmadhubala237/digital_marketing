@@ -1,5 +1,5 @@
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from sqlalchemy.orm import Session
 from app.models import Campaign, CampaignMetric
@@ -259,6 +259,28 @@ def aggregate_analytics(
     ]
 
     has_demo = any(c.is_demo for c in campaigns) or any(m.is_demo for m in metrics)
+    has_real = any(not c.is_demo for c in campaigns) or any(not m.is_demo for m in metrics)
+    if has_demo and has_real:
+        data_origin = "mixed"
+    elif has_demo:
+        data_origin = "simulated_demo"
+    else:
+        data_origin = "workspace_data"
+
+    # Directional 30-day forecast grounded in recent observed series
+    recent = timeseries[-7:] if timeseries else []
+    avg_daily_conv = (sum(r["conversions"] for r in recent) / len(recent)) if recent else 0.0
+    avg_daily_spend = (sum(r["spend"] for r in recent) / len(recent)) if recent else 0.0
+    avg_daily_rev = (sum(r["revenue"] for r in recent) / len(recent)) if recent else 0.0
+    forecast = {
+        "horizon_days": 30,
+        "projected_conversions": int(round(avg_daily_conv * 30)),
+        "projected_spend": round(avg_daily_spend * 30, 2),
+        "projected_revenue": round(avg_daily_rev * 30, 2),
+        "projected_roas": safe_div(avg_daily_rev, avg_daily_spend, 1.0, 2),
+        "confidence": "Moderate" if len(recent) >= 7 and kpis["clicks"] >= 50 else "Low (limited history)",
+        "methodology": "30-day linear projection from latest observed daily averages (directional estimate only).",
+    }
 
     return {
         "kpis": kpis,
@@ -268,6 +290,11 @@ def aggregate_analytics(
         "top_campaigns": top_campaigns[:6],
         "funnel": funnel,
         "has_demo_data": has_demo,
+        "data_origin": data_origin,
+        "forecast_30d": forecast,
+        "kpi_notes": {
+            "roas_vs_roi": "ROAS = Revenue / Spend (gross revenue multiplier, e.g. 3.0x); ROI = ((Revenue - Spend) / Spend) * 100% (net return percentage, e.g. 200%).",
+        },
     }
 
 
@@ -278,7 +305,7 @@ def generate_simulated_series_for_campaign(
 ) -> list[CampaignMetric]:
     import hashlib
     seed_val = int(hashlib.md5(f"{campaign.name}-{campaign.platform}".encode()).hexdigest()[:8], 16)
-    end_dt = datetime.utcnow().date()
+    end_dt = datetime.now(timezone.utc).date()
     try:
         parsed_end = datetime.strptime(campaign.end_date, "%Y-%m-%d").date()
         if parsed_end < end_dt:

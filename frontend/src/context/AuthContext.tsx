@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { apiRequest, getToken, setToken } from '../lib/api';
+import { apiRequest, clearAuthTokens, getRefreshToken, getToken, setRefreshToken, setToken } from '../lib/api';
 import { NotificationItem, User, Workspace } from '../types';
 
 interface AuthContextValue {
@@ -73,7 +73,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         });
       }
     } catch {
-      setToken(null);
+      clearAuthTokens();
       setUser(null);
       setWorkspaces([]);
     } finally {
@@ -94,6 +94,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = async (email: string, password: string) => {
     const data = await apiRequest<{
       access_token: string;
+      refresh_token?: string;
       user: User;
       workspaces: Workspace[];
     }>('/api/auth/login', {
@@ -101,6 +102,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       body: JSON.stringify({ email, password }),
     });
     setToken(data.access_token);
+    if (data.refresh_token) setRefreshToken(data.refresh_token);
     setUser(data.user);
     setWorkspaces(data.workspaces);
     const wsId = data.workspaces[0]?.id ?? null;
@@ -119,6 +121,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }) => {
     const data = await apiRequest<{
       access_token: string;
+      refresh_token?: string;
       user: User;
       workspaces: Workspace[];
     }>('/api/auth/register', {
@@ -126,6 +129,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       body: JSON.stringify(payload),
     });
     setToken(data.access_token);
+    if (data.refresh_token) setRefreshToken(data.refresh_token);
     setUser(data.user);
     setWorkspaces(data.workspaces);
     const wsId = data.workspaces[0]?.id ?? null;
@@ -134,7 +138,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = () => {
-    setToken(null);
+    const tok = getToken();
+    const refresh = getRefreshToken();
+    if (tok || refresh) {
+      fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
+        },
+        body: JSON.stringify({ refresh_token: refresh }),
+      }).catch(() => {});
+    }
+    clearAuthTokens();
     setUser(null);
     setWorkspaces([]);
     setNotifications([]);

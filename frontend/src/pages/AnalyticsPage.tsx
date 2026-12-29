@@ -19,7 +19,7 @@ import { apiRequest, downloadFile } from '../lib/api';
 import { fmtCompact, fmtCurrency, fmtPct, PLATFORM_COLORS, PLATFORMS } from '../lib/format';
 import { KpiCard } from '../components/ui/KpiCard';
 import { DataBadge } from '../components/ui/DataBadge';
-import { LoadingState } from '../components/ui/States';
+import { ErrorState, LoadingState } from '../components/ui/States';
 
 export function AnalyticsPage() {
   const { activeWorkspace } = useAuth();
@@ -27,6 +27,7 @@ export function AnalyticsPage() {
 
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [platform, setPlatform] = useState('All');
@@ -34,6 +35,7 @@ export function AnalyticsPage() {
   const load = useCallback(async () => {
     if (!activeWorkspace) return;
     setLoading(true);
+    setError('');
     try {
       const p = new URLSearchParams({ workspace_id: String(activeWorkspace.id) });
       if (dateFrom) p.set('date_from', dateFrom);
@@ -41,6 +43,8 @@ export function AnalyticsPage() {
       if (platform !== 'All') p.set('platform', platform);
       const res = await apiRequest(`/api/analytics?${p.toString()}`);
       setData(res);
+    } catch (err: any) {
+      setError(err.message || 'Failed to load analytics');
     } finally {
       setLoading(false);
     }
@@ -61,8 +65,10 @@ export function AnalyticsPage() {
   };
 
   if (loading && !data) return <LoadingState message="Computing analytics formulas..." />;
+  if (error) return <ErrorState message={error} onRetry={load} />;
   const k = data?.kpis || {};
   const cur = data?.currency || 'USD';
+  const forecast = data?.forecast_30d;
 
   return (
     <div className="space-y-6">
@@ -72,9 +78,16 @@ export function AnalyticsPage() {
             <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
               <BarChart3 className="w-6 h-6 text-[#14d9c5]" /> Marketing Analytics
             </h1>
-            {data?.has_demo_data ? <DataBadge type="demo" /> : <DataBadge type="workspace" />}
+            {data?.has_demo_data ? (
+              <DataBadge type="demo" label={data?.data_origin === 'mixed' ? 'Mixed Real & Demo Data' : undefined} />
+            ) : (
+              <DataBadge type="workspace" />
+            )}
           </div>
           <p className="text-xs text-[var(--text-muted)] mt-1">{data?.summary}</p>
+          {data?.kpi_notes?.roas_vs_roi && (
+            <p className="text-[11px] text-[var(--text-muted)] mt-1">{data.kpi_notes.roas_vs_roi}</p>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -107,6 +120,21 @@ export function AnalyticsPage() {
         <KpiCard label="ROI" value={fmtPct(k.roi)} accent="purple" />
         <KpiCard label="ROAS" value={`${k.roas ?? 0}x`} accent="teal" />
       </div>
+
+      {forecast && (
+        <div className="mm-card p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div>
+            <div className="font-semibold text-[#14d9c5]">30-Day Directional Forecast ({forecast.confidence})</div>
+            <div className="text-[var(--text-muted)]">{forecast.methodology}</div>
+          </div>
+          <div className="flex flex-wrap gap-4">
+            <span>Projected Conversions: <strong>{forecast.projected_conversions}</strong></span>
+            <span>Projected Spend: <strong>{fmtCurrency(forecast.projected_spend, cur)}</strong></span>
+            <span>Projected Revenue: <strong>{fmtCurrency(forecast.projected_revenue, cur)}</strong></span>
+            <span>Projected ROAS: <strong>{forecast.projected_roas}x</strong></span>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
         <div className="mm-card p-5">

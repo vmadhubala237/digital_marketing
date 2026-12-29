@@ -29,6 +29,7 @@ def generate_recommendations_for_workspace(db: Session, workspace_id: int, repla
             evidence=f"Found {len(campaigns)} campaign(s) with 0 recorded impressions.",
             suggested_improvement="Activate your draft campaigns and log daily performance metrics (or load simulated demo metrics) to generate data-backed optimizations.",
             expected_impact="Enables automated CPA, CTR, and ROAS anomaly detection.",
+            confidence_level="High (90%)",
             priority="High",
             status="Pending",
             is_demo=has_demo,
@@ -41,6 +42,14 @@ def generate_recommendations_for_workspace(db: Session, workspace_id: int, repla
     avg_roas = kpis["roas"]
     avg_ctr = kpis["ctr"]
     avg_cpa = kpis["cpa"]
+
+    def _confidence_for(camp_dict: dict) -> str:
+        m = camp_dict["metrics"]
+        if m["impressions"] >= 5000 and m["clicks"] >= 100:
+            return "High (85%)" if not camp_dict.get("is_demo") else "Moderate (75% · Demo)"
+        if m["impressions"] >= 500 and m["clicks"] >= 15:
+            return "Medium (70%)"
+        return "Low (45% · Small sample)"
 
     # 1. Underperforming campaign detection
     underperformers = [c for c in scored if c["metrics"]["roas"] < max(avg_roas * 0.78, 1.8)]
@@ -55,6 +64,7 @@ def generate_recommendations_for_workspace(db: Session, workspace_id: int, repla
             evidence=f"{worst['platform']} recorded {worst['metrics']['clicks']:,} clicks, {worst['metrics']['conversions']} conversions on ${worst['metrics']['spend']:,.2f} spend (CTR {worst['metrics']['ctr']}%).",
             suggested_improvement=f"Test 2 fresh hook variations, tighten audience exclusions on {worst['platform']}, and shift 15–20% of daily budget until CPA returns near ${avg_cpa:.2f}.",
             expected_impact="Estimated +15% to +25% efficiency recovery (requires manual approval; no auto-spend changes made).",
+            confidence_level=_confidence_for(worst),
             priority="High",
             status="Pending",
             is_demo=has_demo,
@@ -71,6 +81,7 @@ def generate_recommendations_for_workspace(db: Session, workspace_id: int, repla
         evidence=f"{best['platform']} generated ${best['metrics']['revenue']:,.2f} revenue from ${best['metrics']['spend']:,.2f} spend ({best['metrics']['conversions']} conversions, {best['metrics']['conversion_rate']}% CVR).",
         suggested_improvement="Consider a controlled +15% budget test on the highest-converting ad groups while monitoring marginal CPA closely.",
         expected_impact="Potential +10% to +18% incremental conversions if marginal efficiency holds.",
+        confidence_level=_confidence_for(best),
         priority="High",
         status="Pending",
         is_demo=has_demo,
@@ -89,6 +100,7 @@ def generate_recommendations_for_workspace(db: Session, workspace_id: int, repla
             evidence=f"Impressions: {target['metrics']['impressions']:,} yielded only {target['metrics']['clicks']:,} clicks.",
             suggested_improvement="Run an A/B test comparing a quantified outcome headline against a pain-point question headline using AI Content Studio.",
             expected_impact="Potential +0.4% to +0.9% CTR lift and lower effective CPC.",
+            confidence_level=_confidence_for(target),
             priority="Medium",
             status="Pending",
             is_demo=has_demo,
@@ -104,6 +116,7 @@ def generate_recommendations_for_workspace(db: Session, workspace_id: int, repla
         evidence=f"Blended workspace conversion rate is {kpis['conversion_rate']}% across {kpis['clicks']:,} clicks.",
         suggested_improvement="Split 7-day site visitors and 30-day video engagers into a dedicated retargeting ad set with proof-heavy creative and capped frequency.",
         expected_impact="Cleaner attribution and typically 12–22% lower CPA on retargeting.",
+        confidence_level="Medium (72%)",
         priority="Medium",
         status="Pending",
         is_demo=has_demo,
@@ -118,6 +131,7 @@ def generate_recommendations_for_workspace(db: Session, workspace_id: int, repla
         evidence=f"Current blended engagement rate stands at {kpis['engagement_rate']}% across active channels.",
         suggested_improvement="Cluster priority posts around Tue–Thu 09:00–11:30 and 18:00–20:30 local audience time; validate via 2-week calendar test.",
         expected_impact="Projected +8% to +15% organic and early-velocity engagement lift.",
+        confidence_level="Medium (60%)",
         priority="Low",
         status="Pending",
         is_demo=has_demo,
@@ -133,6 +147,7 @@ def generate_recommendations_for_workspace(db: Session, workspace_id: int, repla
             evidence=f"{kpis['clicks']:,} clicks generated {kpis['conversions']:,} conversions (CPA ${kpis['cpa']:.2f}).",
             suggested_improvement="Match headline copy 1:1 with top-performing ads, shorten form fields to essentials, and place social proof above the fold.",
             expected_impact="Lifting CVR by +0.8 pts can save significant CPA across existing click volume.",
+            confidence_level="Medium (74%)",
             priority="Medium",
             status="Pending",
             is_demo=has_demo,
@@ -147,6 +162,7 @@ def generate_recommendations_for_workspace(db: Session, workspace_id: int, repla
         evidence=f"Workspace currently tracks {len(scored)} active/historical campaign(s) with total spend of ${kpis['spend']:,.2f}.",
         suggested_improvement="Test direct value CTAs ('Start Free Trial') vs. low-commitment CTAs ('See How It Works') across equal impression budgets for 7 days.",
         expected_impact="Continuous creative learning loop protecting ROI over time.",
+        confidence_level="High (80%)",
         priority="Low",
         status="Pending",
         is_demo=has_demo,

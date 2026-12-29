@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Sparkles,
@@ -34,6 +34,19 @@ export function LoginPage() {
   const [industry, setIndustry] = useState('SaaS & Technology');
   const [jobTitle, setJobTitle] = useState('Marketing Director');
   const [loadDemoData, setLoadDemoData] = useState(true);
+  const [demoModeEnabled, setDemoModeEnabled] = useState(true);
+
+  useEffect(() => {
+    fetch('/api/auth/config')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && typeof d.demo_mode === 'boolean') {
+          setDemoModeEnabled(d.demo_mode);
+          if (!d.demo_mode) setLoadDemoData(false);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const fillDemo = () => {
     setMode('login');
@@ -51,8 +64,8 @@ export function LoginPage() {
         await login(email.trim(), password);
         showToast('Welcome back to MARKETMIND AI', 'success');
       } else {
-        if (password.length < 6) {
-          setError('Password must be at least 6 characters.');
+        if (password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+          setError('Password must be at least 8 characters and include a letter and a number.');
           setSubmitting(false);
           return;
         }
@@ -260,7 +273,7 @@ export function LoginPage() {
                     type={showPw ? 'text' : 'password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder={mode === 'login' ? 'Enter password' : 'Minimum 6 characters'}
+                    placeholder={mode === 'login' ? 'Enter password' : 'Min 8 chars (letter + number)'}
                     className="mm-input bg-[#0b111c] border-slate-700 text-white pr-10"
                   />
                   <button
@@ -273,7 +286,7 @@ export function LoginPage() {
                 </div>
               </div>
 
-              {mode === 'register' && (
+              {mode === 'register' && demoModeEnabled && (
                 <label className="flex items-start gap-2.5 text-[11px] text-slate-300 pt-1 cursor-pointer">
                   <input
                     type="checkbox"
@@ -302,24 +315,26 @@ export function LoginPage() {
             </form>
 
             {/* Demo Account Helper */}
-            <div className="pt-4 border-t border-slate-800">
-              <div className="flex items-center justify-between gap-2 rounded-xl bg-[#0b111c] border border-slate-800 p-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Building2 className="w-4 h-4 text-[#8b5cf6] shrink-0" />
-                  <div className="truncate">
-                    <div className="text-[11px] font-semibold text-white">Preloaded Business Demo Account</div>
-                    <div className="text-[10px] text-slate-400 truncate">demo@marketmind.ai / MarketMind2026!</div>
+            {demoModeEnabled && (
+              <div className="pt-4 border-t border-slate-800">
+                <div className="flex items-center justify-between gap-2 rounded-xl bg-[#0b111c] border border-slate-800 p-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Building2 className="w-4 h-4 text-[#8b5cf6] shrink-0" />
+                    <div className="truncate">
+                      <div className="text-[11px] font-semibold text-white">Preloaded Business Demo Account</div>
+                      <div className="text-[10px] text-slate-400 truncate">demo@marketmind.ai / MarketMind2026!</div>
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={fillDemo}
+                    className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-[#8b5cf6]/20 text-[#c4b5fd] border border-[#8b5cf6]/35 hover:bg-[#8b5cf6]/35 cursor-pointer shrink-0"
+                  >
+                    Use Demo
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={fillDemo}
-                  className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-[#8b5cf6]/20 text-[#c4b5fd] border border-[#8b5cf6]/35 hover:bg-[#8b5cf6]/35 cursor-pointer shrink-0"
-                >
-                  Use Demo
-                </button>
               </div>
-            </div>
+            )}
           </div>
         </div>
       </div>

@@ -5,6 +5,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     JSON,
     String,
@@ -34,6 +35,7 @@ class User(Base):
     last_login_at = Column(DateTime(timezone=True), nullable=True)
 
     workspaces = relationship("Workspace", back_populates="owner", cascade="all, delete-orphan")
+    sessions = relationship("UserSession", back_populates="user", cascade="all, delete-orphan")
 
 
 class Workspace(Base):
@@ -55,6 +57,18 @@ class Workspace(Base):
     owner = relationship("User", back_populates="workspaces")
     campaigns = relationship("Campaign", back_populates="workspace", cascade="all, delete-orphan")
     settings = relationship("WorkspaceSetting", back_populates="workspace", uselist=False, cascade="all, delete-orphan")
+    team_members = relationship("TeamMember", cascade="all, delete-orphan")
+    strategies = relationship("MarketingStrategy", cascade="all, delete-orphan")
+    generated_contents = relationship("GeneratedContent", cascade="all, delete-orphan")
+    calendar_events = relationship("CalendarEvent", cascade="all, delete-orphan")
+    audience_segments = relationship("AudienceSegment", cascade="all, delete-orphan")
+    competitors = relationship("Competitor", cascade="all, delete-orphan")
+    recommendations = relationship("AIRecommendation", cascade="all, delete-orphan")
+    agent_runs = relationship("AgentRun", cascade="all, delete-orphan")
+    reports = relationship("Report", cascade="all, delete-orphan")
+    notifications = relationship("Notification", cascade="all, delete-orphan")
+    assistant_messages = relationship("AssistantMessage", cascade="all, delete-orphan")
+    campaign_reports = relationship("CampaignReport", cascade="all, delete-orphan")
 
 
 class WorkspaceSetting(Base):
@@ -92,6 +106,9 @@ class WorkspaceSetting(Base):
 
 class TeamMember(Base):
     __tablename__ = "team_members"
+    __table_args__ = (
+        Index("ix_team_members_ws_email", "workspace_id", "email"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     workspace_id = Column(Integer, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -105,6 +122,9 @@ class TeamMember(Base):
 
 class Campaign(Base):
     __tablename__ = "campaigns"
+    __table_args__ = (
+        Index("ix_campaigns_ws_status_platform", "workspace_id", "status", "platform"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     workspace_id = Column(Integer, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -133,6 +153,9 @@ class Campaign(Base):
 
 class CampaignMetric(Base):
     __tablename__ = "campaign_metrics"
+    __table_args__ = (
+        Index("ix_campaign_metrics_ws_camp_date", "workspace_id", "campaign_id", "date"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     campaign_id = Column(Integer, ForeignKey("campaigns.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -181,6 +204,8 @@ class GeneratedContent(Base):
     body = Column(Text, nullable=False)
     variations = Column(JSON, default=list)
     hashtags = Column(JSON, default=list)
+    extra_fields = Column(JSON, default=dict)
+    structured_variations = Column(JSON, default=list)
     status = Column(String(30), default="Draft")  # Draft | Ready | Scheduled
     generation_mode = Column(String(60), default="local_engine")
     is_demo = Column(Boolean, default=False)
@@ -190,6 +215,9 @@ class GeneratedContent(Base):
 
 class CalendarEvent(Base):
     __tablename__ = "calendar_events"
+    __table_args__ = (
+        Index("ix_calendar_events_ws_scheduled", "workspace_id", "scheduled_at"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     workspace_id = Column(Integer, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -255,6 +283,9 @@ class Competitor(Base):
 
 class AIRecommendation(Base):
     __tablename__ = "ai_recommendations"
+    __table_args__ = (
+        Index("ix_ai_recommendations_ws_status", "workspace_id", "status"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     workspace_id = Column(Integer, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -265,6 +296,8 @@ class AIRecommendation(Base):
     evidence = Column(Text, nullable=False)
     suggested_improvement = Column(Text, nullable=False)
     expected_impact = Column(String(220), nullable=False)
+    confidence_level = Column(String(40), default="Medium (70%)")
+    actual_outcome = Column(Text, default="")
     priority = Column(String(20), default="Medium")  # High | Medium | Low
     status = Column(String(30), default="Pending")  # Pending | Accepted | Rejected | Implemented
     is_demo = Column(Boolean, default=False)
@@ -274,6 +307,9 @@ class AIRecommendation(Base):
 
 class AgentRun(Base):
     __tablename__ = "agent_runs"
+    __table_args__ = (
+        Index("ix_agent_runs_ws_status", "workspace_id", "status"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     workspace_id = Column(Integer, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -355,10 +391,95 @@ class Notification(Base):
 
 class AssistantMessage(Base):
     __tablename__ = "assistant_messages"
+    __table_args__ = (
+        Index("ix_assistant_messages_ws_session", "workspace_id", "session_id"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     workspace_id = Column(Integer, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    session_id = Column(String(64), default="default", nullable=False)
     role = Column(String(20), nullable=False)  # user | assistant
     content = Column(Text, nullable=False)
     metadata_json = Column(JSON, default=dict)
     created_at = Column(DateTime(timezone=True), default=utcnow)
+
+
+class CampaignReport(Base):
+    __tablename__ = "campaign_reports"
+    __table_args__ = (
+        Index("ix_campaign_reports_ws_created", "workspace_id", "created_at"),
+    )
+    id = Column(Integer, primary_key=True)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    filename = Column(String(200), nullable=False)
+    file_format = Column(String(20), default="CSV")
+    file_size = Column(Integer, default=0)
+    platform = Column(String(40), nullable=False)
+    period = Column(String(80), default="")
+    column_mapping_json = Column(JSON, default=dict)
+    ai_summary = Column(Text, default="")
+    agent_run_id = Column(Integer, ForeignKey("agent_runs.id", ondelete="SET NULL"), nullable=True)
+    result_json = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    recommendations = relationship(
+        "CampaignReportRecommendation",
+        back_populates="report",
+        cascade="all, delete-orphan",
+        order_by="CampaignReportRecommendation.id",
+    )
+
+
+class CampaignReportRecommendation(Base):
+    __tablename__ = "campaign_report_recommendations"
+    __table_args__ = (
+        Index("ix_cr_recs_report_ws", "report_id", "workspace_id"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    report_id = Column(Integer, ForeignKey("campaign_reports.id", ondelete="CASCADE"), nullable=False, index=True)
+    workspace_id = Column(Integer, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    campaign_name = Column(String(200), nullable=False)
+    identified_issue = Column(String(160), nullable=False)
+    supporting_kpi_values = Column(JSON, default=dict)
+    explanation = Column(Text, default="")
+    recommended_action = Column(Text, nullable=False)
+    expected_impact = Column(String(300), default="")
+    confidence_level = Column(String(60), default="Medium")
+    priority = Column(String(20), default="Medium")  # High | Medium | Low
+    supporting_evidence = Column(Text, default="")
+    agent_source = Column(String(80), default="Optimization Agent")
+    approval_status = Column(String(30), default="Pending")  # Pending | Approved | Rejected
+    implementation_status = Column(String(30), default="Not Started")  # Not Started | In Progress | Implemented
+    notes = Column(Text, default="")
+    actual_outcome = Column(Text, default="")
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    report = relationship("CampaignReport", back_populates="recommendations")
+
+
+class UserSession(Base):
+    __tablename__ = "user_sessions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    jti = Column(String(64), unique=True, nullable=False, index=True)
+    refresh_token_hash = Column(String(128), unique=True, nullable=False, index=True)
+    user_agent = Column(String(255), default="")
+    ip_address = Column(String(64), default="")
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    last_used_at = Column(DateTime(timezone=True), nullable=True)
+
+    user = relationship("User", back_populates="sessions")
+
+
+class RevokedToken(Base):
+    __tablename__ = "revoked_tokens"
+
+    id = Column(Integer, primary_key=True, index=True)
+    jti = Column(String(64), unique=True, nullable=False, index=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    revoked_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)

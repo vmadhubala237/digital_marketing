@@ -1,15 +1,19 @@
 import json
+import logging
 import re
 from typing import Any, Optional
 import httpx
 from app.config import settings
 from app.models import WorkspaceSetting
+from app.security import decrypt_secret
+
+logger = logging.getLogger("marketmind.ai")
 
 
 def get_effective_ai_config(ws_settings: Optional[WorkspaceSetting]) -> dict[str, str]:
     if ws_settings and ws_settings.ai_provider and ws_settings.ai_provider != "none":
         provider = ws_settings.ai_provider.lower()
-        api_key = ws_settings.ai_api_key or ""
+        api_key = decrypt_secret(ws_settings.ai_api_key)
         model = ws_settings.ai_model or ""
         base_url = ws_settings.ai_base_url or ""
         if api_key:
@@ -35,6 +39,14 @@ def get_effective_ai_config(ws_settings: Optional[WorkspaceSetting]) -> dict[str
     return {"provider": "none", "api_key": "", "model": "", "base_url": ""}
 
 
+def describe_ai_mode(ws_settings: Optional[WorkspaceSetting]) -> dict[str, str]:
+    cfg = get_effective_ai_config(ws_settings)
+    provider = cfg["provider"]
+    if provider == "none":
+        return {"mode": "local_engine", "provider": "local_engine", "model": "deterministic-local-v1"}
+    return {"mode": f"live_llm:{provider}", "provider": provider, "model": cfg["model"]}
+
+
 def call_external_llm(config: dict[str, str], system_prompt: str, user_prompt: str, expect_json: bool = False) -> Optional[str]:
     provider = config.get("provider", "none")
     api_key = config.get("api_key", "")
@@ -43,7 +55,7 @@ def call_external_llm(config: dict[str, str], system_prompt: str, user_prompt: s
         return None
 
     try:
-        with httpx.Client(timeout=40.0) as client:
+        with httpx.Client(timeout=30.0) as client:
             if provider in ("openai", "openai_compatible"):
                 base = config.get("base_url", "").rstrip("/") or "https://api.openai.com/v1"
                 url = f"{base}/chat/completions"
@@ -66,7 +78,8 @@ def call_external_llm(config: dict[str, str], system_prompt: str, user_prompt: s
                 return resp.json()["choices"][0]["message"]["content"]
 
             if provider == "gemini":
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+                # Never log URL containing API key; pass via header when possible or sanitize errors
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
                 payload = {
                     "systemInstruction": {"parts": [{"text": system_prompt}]},
                     "contents": [{"parts": [{"text": user_prompt}]}],
@@ -74,10 +87,18 @@ def call_external_llm(config: dict[str, str], system_prompt: str, user_prompt: s
                 }
                 if expect_json:
                     payload["generationConfig"]["responseMimeType"] = "application/json"
-                resp = client.post(url, json=payload)
+                resp = client.post(
+                    url,
+                    headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                    json=payload,
+                )
                 resp.raise_for_status()
                 return resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-    except Exception:
+    except httpx.HTTPStatusError as exc:
+        logger.warning("External LLM request returned HTTP %s (provider=%s)", exc.response.status_code, provider)
+        return None
+    except Exception as exc:
+        logger.warning("External LLM call failed (provider=%s, error=%s)", provider, type(exc).__name__)
         return None
     return None
 
@@ -322,139 +343,9 @@ def generate_marketing_strategy(inputs: dict[str, Any], ws_settings: Optional[Wo
 # 2. AI CONTENT STUDIO GENERATOR (all 13 content types)
 # ------------------------------------------------------------
 def generate_content_assets(inputs: dict[str, Any], ws_settings: Optional[WorkspaceSetting]) -> tuple[dict[str, Any], str]:
-    cfg = get_effective_ai_config(ws_settings)
-    product = inputs.get("product_service", "Your Product")
-    ctype = inputs.get("content_type", "Instagram Captions")
-    audience = inputs.get("target_audience", "growth-focused teams")
-    platform = inputs.get("platform", "Instagram")
-    tone = inputs.get("brand_tone", "Professional")
-    language = inputs.get("language", "English")
-    length = inputs.get("content_length", "Medium")
-    objective = inputs.get("marketing_objective", "Engagement")
-    keywords = _keyword_list(inputs.get("keywords", ""), product)
-    count = int(inputs.get("variations_count", 3) or 3)
+    from app.services.content_studio_engine import generate_advanced_content
 
-    if cfg["provider"] != "none":
-        system = (
-            "You are MARKETMIND AI's expert copywriter. Return ONLY valid JSON with keys: "
-            "title (string), primary (string), variations (array of strings), hashtags (array of strings starting with #)."
-        )
-        prompt = (
-            f"Create {count} distinct {ctype} for {platform} in {language}.\n"
-            f"Product/Service: {product}\nAudience: {audience}\nTone: {tone}\nLength: {length}\n"
-            f"Objective: {objective}\nKeywords: {', '.join(keywords)}"
-        )
-        raw = call_external_llm(cfg, system, prompt, expect_json=True)
-        parsed = _extract_json(raw) if raw else None
-        if parsed and parsed.get("primary"):
-            return parsed, f"live_llm:{cfg['provider']}"
-
-    kw_str = ", ".join(keywords[:4])
-    tags = [f"#{re.sub(r'[^a-zA-Z0-9]', '', k)}" for k in keywords[:6] if re.sub(r'[^a-zA-Z0-9]', '', k)]
-    tags += [f"#{re.sub(r'[^a-zA-Z0-9]', '', platform)}", "#DigitalMarketing", "#GrowthStrategy"]
-    tags = list(dict.fromkeys(tags))[:8]
-
-    cta_map = {
-        "Awareness": "Save this post and follow for more insights.",
-        "Traffic": "Tap the link to explore how it works.",
-        "Engagement": "Drop a comment — which challenge hits closest to home?",
-        "Leads": "Comment 'GUIDE' or click through to grab your free playbook.",
-        "Conversions": "Start today and see measurable results faster.",
-        "Sales": "Claim the offer now before this campaign window closes.",
-    }
-    cta = cta_map.get(objective, "Explore the link to get started.")
-
-    def build_variant(v_idx: int) -> str:
-        low = ctype.lower()
-        hook_styles = [
-            f"Most {audience} waste hours trying to master {keywords[0]} manually.",
-            f"Ready to rethink how {audience} approach {product}?",
-            f"Here is the {tone.lower()} shortcut to stronger {objective.lower()} with {product}.",
-            f"Stop guessing with {keywords[0]} — start executing with clarity.",
-            f"Three shifts that help {audience} unlock more value from {product}.",
-        ]
-        hook = hook_styles[v_idx % len(hook_styles)]
-
-        if "reel" in low or "youtube" in low or "video" in low:
-            dur = "30–45s" if "reel" in low else "3–5 min"
-            return (
-                f"[{ctype} Script – Variant {v_idx + 1} | {dur} | Tone: {tone}]\n\n"
-                f"HOOK (0–3s): \"{hook}\"\n"
-                f"VISUAL: Tight close-up or bold kinetic text mentioning {product}.\n\n"
-                f"BODY:\n"
-                f"- Point 1: Call out the core bottleneck {audience} face around {keywords[0]}.\n"
-                f"- Point 2: Show {product} in action, highlighting {kw_str}.\n"
-                f"- Point 3: Share one concrete outcome tied to {objective.lower()}.\n\n"
-                f"CTA (Final 5s): \"{cta}\"\n"
-                f"CAPTION NOTE: Keep on-screen subtitles crisp and branded for {platform}."
-            )
-        if "google" in low or "ad copy" in low or "headline" in low:
-            return (
-                f"Headline 1: {product} for {audience.title()[:28]}\n"
-                f"Headline 2: Boost {objective} with {keywords[0].title()}\n"
-                f"Headline 3: Built for {tone} Results\n"
-                f"Description 1: {hook} Focus on {kw_str} without complexity.\n"
-                f"Description 2: Trusted workflow designed for {audience}. {cta}\n"
-                f"Display Path: /{re.sub(r'[^a-z0-9]+', '-', keywords[0].lower()).strip('-') or 'offer'}"
-            )
-        if "email" in low:
-            return (
-                f"Subject: {hook}\n"
-                f"Preview Text: A practical {tone.lower()} approach to {kw_str} with {product}.\n\n"
-                f"Hi there,\n\n"
-                f"If you're part of {audience}, you already know how competitive {keywords[0]} has become.\n\n"
-                f"That's why {product} focuses on three things that matter most for {objective.lower()}:\n"
-                f"1. Faster execution across {platform} and related channels\n"
-                f"2. Clearer decision-making around {kw_str}\n"
-                f"3. Measurable progress without bloated overhead\n\n"
-                f"{cta}\n\nBest regards,\nThe {product} Team"
-            )
-        if "blog" in low:
-            return (
-                f"# {hook}\n\n"
-                f"**Target Audience:** {audience} | **Focus Keywords:** {kw_str} | **Tone:** {tone}\n\n"
-                f"## Why {keywords[0].title()} Matters Now\n"
-                f"Modern {audience} expect sharper execution and transparent ROI. {product} addresses this gap by streamlining core workflows aligned with {objective.lower()}.\n\n"
-                f"## 3 Practical Steps to Execute\n"
-                f"1. **Audit your current baseline** around {kw_str}.\n"
-                f"2. **Match messaging to intent** on {platform} with proof-backed copy.\n"
-                f"3. **Iterate weekly** based on real conversion metrics rather than vanity numbers.\n\n"
-                f"## Next Step\n{cta}"
-            )
-        if "hashtag" in low:
-            return f"Curated {platform} Hashtag Stack (Variant {v_idx + 1}):\n\n" + " ".join(tags) + f"\n\nPair with niche {keywords[0]} community tags for targeted reach."
-        if "prompt" in low or "image" in low:
-            return (
-                f"Creative Image Prompt (Variant {v_idx + 1}):\n"
-                f"Modern editorial commercial photograph showcasing {product} for {audience}, "
-                f"lighting matching a {tone.lower()} brand aesthetic, subtle midnight navy and electric teal accents, "
-                f"clean composition optimized for {platform} feed aspect ratio, crisp focus, high contrast, zero clutter."
-            )
-        if "idea" in low or "calendar" in low:
-            return (
-                f"Content Concept Batch – Variant {v_idx + 1} ({platform}):\n"
-                f"• Day 1 (Hook): Myth vs. Reality about {keywords[0]} for {audience}\n"
-                f"• Day 3 (Proof): Quick breakdown showing how {product} drives {objective.lower()}\n"
-                f"• Day 5 (Education): 3-slide carousel covering {kw_str}\n"
-                f"• Day 7 (CTA): Direct offer / demo spotlight — {cta}"
-            )
-        # Default social / caption / product description
-        extra = (
-            f"\n\nKey highlights for {audience}:\n• Built around {keywords[0]}\n• Designed for {objective.lower()}\n• Clean {tone.lower()} positioning"
-            if length.lower() in ("medium", "long")
-            else ""
-        )
-        return f"{hook}\n\n{product} helps you focus on what actually moves the needle: {kw_str}.{extra}\n\n{cta}"
-
-    variants = [build_variant(i) for i in range(count)]
-    return {
-        "title": f"{platform} {ctype} – {product}",
-        "primary": variants[0],
-        "variations": variants,
-        "hashtags": tags,
-        "note": ("Generated with the built-in template engine (no live AI model)."
-                 + ("" if language.lower() == "english" else f" It writes English only, so {language} was NOT applied.")),
-    }, "local_engine"
+    return generate_advanced_content(inputs, ws_settings)
 
 
 # ------------------------------------------------------------

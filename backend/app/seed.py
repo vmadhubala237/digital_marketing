@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session
 
 from app.auth import hash_password
@@ -27,7 +27,7 @@ from app.services.ai_service import generate_marketing_strategy
 
 
 def seed_workspace_demo_data(db: Session, workspace: Workspace):
-    today = datetime.utcnow().date()
+    today = datetime.now(timezone.utc).date()
 
     # Clear existing demo rows first to avoid duplicates
     clear_workspace_demo_data(db, workspace.id, mark_flag=False)
@@ -428,7 +428,7 @@ def seed_workspace_demo_data(db: Session, workspace: Workspace):
         final_output={
             "executive_summary": "Initial demo audit completed across 8 coordinated agents. Review Optimization Engine for pending human-approved actions.",
         },
-        completed_at=datetime.utcnow(),
+        completed_at=datetime.now(timezone.utc),
     )
     db.add(run)
     db.flush()
@@ -445,7 +445,7 @@ def seed_workspace_demo_data(db: Session, workspace: Workspace):
         db.add(AgentTask(
             run_id=run.id, agent_key=k, agent_name=nm, sequence_order=idx,
             status="Completed", progress=100, current_task=msg,
-            output_data={"summary": msg}, completed_at=datetime.utcnow(),
+            output_data={"summary": msg}, completed_at=datetime.now(timezone.utc),
         ))
         db.add(AgentLog(run_id=run.id, agent_key=k, level="SUCCESS", message=msg))
 

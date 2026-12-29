@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { apiRequest } from '../lib/api';
+import { apiRequest, setRefreshToken, setToken } from '../lib/api';
 import { DataBadge } from '../components/ui/DataBadge';
 import { LoadingState } from '../components/ui/States';
 
@@ -115,14 +115,30 @@ export function SettingsPage() {
 
   const savePassword = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (newPassword.length < 8 || !/[A-Za-z]/.test(newPassword) || !/\d/.test(newPassword)) {
+      showToast('Password must be at least 8 characters with a letter and a number.', 'error');
+      return;
+    }
     try {
-      await apiRequest('/api/auth/password', {
+      const res = await apiRequest<{ message: string; access_token?: string; refresh_token?: string }>('/api/auth/password', {
         method: 'PUT',
         body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
       });
+      if (res.access_token) setToken(res.access_token);
+      if (res.refresh_token) setRefreshToken(res.refresh_token);
       setCurrentPassword('');
       setNewPassword('');
-      showToast('Password updated', 'success');
+      showToast('Password updated and previous sessions revoked', 'success');
+    } catch (err: any) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  const revokeAllSessions = async () => {
+    try {
+      await apiRequest('/api/auth/logout-all', { method: 'POST' });
+      showToast('All active sessions revoked — please sign in again.', 'info');
+      await refreshSession();
     } catch (err: any) {
       showToast(err.message, 'error');
     }
@@ -339,7 +355,7 @@ export function SettingsPage() {
                     </select>
                   </div>
                   <div><label className="mm-label">Model Name</label><input className="mm-input" placeholder="gpt-4o-mini or gemini-2.0-flash" value={aiModel} onChange={(e) => setAiModel(e.target.value)} /></div>
-                  <div><label className="mm-label">API Key {settingsData?.ai_key_configured ? '(Configured • leave blank to keep)' : ''}</label><input type="password" className="mm-input" placeholder="sk-..." value={aiApiKey} onChange={(e) => setAiApiKey(e.target.value)} /></div>
+                  <div><label className="mm-label">API Key {settingsData?.ai_key_configured ? `(Configured ${settingsData?.ai_key_hint || ''} • leave blank to keep)` : ''}</label><input type="password" className="mm-input" placeholder="sk-..." value={aiApiKey} onChange={(e) => setAiApiKey(e.target.value)} /></div>
                   <div><label className="mm-label">Base URL (optional)</label><input className="mm-input" placeholder="https://api.openai.com/v1" value={aiBaseUrl} onChange={(e) => setAiBaseUrl(e.target.value)} /></div>
                 </div>
                 <div className="flex gap-2">
@@ -400,14 +416,25 @@ export function SettingsPage() {
           )}
 
           {tab === 'security' && (
-            <form onSubmit={savePassword} className="mm-card p-5 space-y-4 text-xs">
-              <h2 className="text-sm font-semibold">Security & Password Management</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-xl">
-                <div><label className="mm-label">Current Password</label><input type="password" required className="mm-input" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} /></div>
-                <div><label className="mm-label">New Password (min 6 chars)</label><input type="password" required className="mm-input" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} /></div>
+            <div className="space-y-4">
+              <form onSubmit={savePassword} className="mm-card p-5 space-y-4 text-xs">
+                <h2 className="text-sm font-semibold">Security & Password Management</h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-xl">
+                  <div><label className="mm-label">Current Password</label><input type="password" required className="mm-input" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} /></div>
+                  <div><label className="mm-label">New Password (min 8 chars, letter + number)</label><input type="password" required className="mm-input" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} /></div>
+                </div>
+                <button type="submit" className="px-4 py-2 rounded-lg bg-[#14d9c5] text-[#0b111c] font-semibold cursor-pointer">Update Password</button>
+              </form>
+              <div className="mm-card p-5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div>
+                  <h3 className="text-sm font-semibold">Active Session Revocation</h3>
+                  <p className="text-[var(--text-muted)] mt-0.5">Immediately revoke all active JWT and refresh-token sessions across devices.</p>
+                </div>
+                <button type="button" onClick={revokeAllSessions} className="px-4 py-2 rounded-lg border border-rose-500/40 text-rose-400 hover:bg-rose-500/10 font-semibold cursor-pointer">
+                  Revoke All Sessions
+                </button>
               </div>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-[#14d9c5] text-[#0b111c] font-semibold cursor-pointer">Update Password</button>
-            </form>
+            </div>
           )}
 
           {tab === 'subscription' && (

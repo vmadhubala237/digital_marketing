@@ -1,8 +1,8 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from app.auth import get_current_user, resolve_workspace
+from app.auth import ROLE_EDITOR, ROLE_VIEWER, get_current_user, resolve_workspace
 from app.database import get_db
 from app.models import Campaign, MarketingStrategy, Notification, User, WorkspaceSetting
 from app.schemas import StrategyGenerateRequest, StrategyUpdateRequest
@@ -30,7 +30,7 @@ def list_strategies(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_VIEWER)
     rows = db.query(MarketingStrategy).filter(MarketingStrategy.workspace_id == ws.id).order_by(MarketingStrategy.id.desc()).all()
     return [_serialize(r) for r in rows]
 
@@ -42,7 +42,7 @@ def generate_strategy(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_EDITOR)
     ws_s = db.query(WorkspaceSetting).filter(WorkspaceSetting.workspace_id == ws.id).first()
     inputs = payload.model_dump()
     output, mode = generate_marketing_strategy(inputs, ws_s)
@@ -77,7 +77,7 @@ def update_strategy(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_EDITOR)
     row = db.query(MarketingStrategy).filter(MarketingStrategy.id == strategy_id, MarketingStrategy.workspace_id == ws.id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Strategy not found.")
@@ -97,7 +97,7 @@ def delete_strategy(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_EDITOR)
     row = db.query(MarketingStrategy).filter(MarketingStrategy.id == strategy_id, MarketingStrategy.workspace_id == ws.id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Strategy not found.")
@@ -113,7 +113,7 @@ def convert_to_campaign(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_EDITOR)
     row = db.query(MarketingStrategy).filter(MarketingStrategy.id == strategy_id, MarketingStrategy.workspace_id == ws.id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Strategy not found.")
@@ -122,7 +122,7 @@ def convert_to_campaign(
     alloc = out.get("budget_allocation") or []
     primary_platform = alloc[0]["platform"] if alloc else (inp.get("preferred_platforms") or ["Instagram"])[0]
     budget = float(inp.get("campaign_budget", 5000) or 5000)
-    today = datetime.utcnow().date()
+    today = datetime.now(timezone.utc).date()
     c = Campaign(
         workspace_id=ws.id,
         name=f"{inp.get('product_name', row.title)} Launch Campaign",

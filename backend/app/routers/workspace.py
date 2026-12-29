@@ -1,7 +1,15 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from app.auth import get_current_user, resolve_workspace
+from app.auth import (
+    ROLE_ADMIN,
+    ROLE_MANAGER,
+    ROLE_VIEWER,
+    get_current_user,
+    list_accessible_workspaces,
+    resolve_workspace,
+)
+from app.config import settings
 from app.database import get_db
 from app.models import (
     Campaign,
@@ -22,6 +30,7 @@ from app.schemas import (
     WorkspaceCreate,
     WorkspaceUpdate,
 )
+from app.security import decrypt_secret, encrypt_secret, mask_secret
 from app.seed import clear_workspace_demo_data, seed_workspace_demo_data
 from app.services.ai_service import get_effective_ai_config
 
@@ -56,8 +65,7 @@ def _serialize_ws(w: Workspace) -> dict:
 
 @router.get("")
 def list_workspaces(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    rows = db.query(Workspace).filter(Workspace.owner_id == user.id).order_by(Workspace.id.asc()).all()
-    return [_serialize_ws(w) for w in rows]
+    return [{**_serialize_ws(w), "workspace_role": role} for w, role in list_accessible_workspaces(db, user)]
 
 
 @router.post("")
@@ -81,7 +89,7 @@ def create_workspace(
     db.add(WorkspaceSetting(workspace_id=w.id, ai_provider="none"))
     db.add(TeamMember(workspace_id=w.id, name=user.full_name, email=user.email, role="Admin", permissions=["all"], status="Active"))
     db.commit()
-    if payload.load_demo_data:
+    if payload.load_demo_data and settings.DEMO_MODE:
         seed_workspace_demo_data(db, w)
     db.refresh(w)
     return _serialize_ws(w)
@@ -94,7 +102,7 @@ def update_workspace(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    w = resolve_workspace(db, user, workspace_id)
+    w = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_ADMIN)
     for field in ("name", "business_name", "industry", "description", "website", "currency", "timezone"):
         val = getattr(payload, field)
         if val is not None:
@@ -110,15 +118,17 @@ def get_settings(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_MANAGER)
     s = _get_or_create_settings(db, ws.id)
     eff = get_effective_ai_config(s)
+    has_key = bool(decrypt_secret(s.ai_api_key))
     return {
         "workspace": _serialize_ws(ws),
         "ai_provider": s.ai_provider,
         "ai_model": s.ai_model,
         "ai_base_url": s.ai_base_url,
-        "ai_key_configured": bool(s.ai_api_key),
+        "ai_key_configured": has_key,
+        "ai_key_hint": mask_secret(s.ai_api_key),
         "effective_mode": f"live_llm:{eff['provider']}" if eff["provider"] != "none" else "local_engine",
         "notify_campaigns": s.notify_campaigns,
         "notify_ai_tasks": s.notify_ai_tasks,
@@ -170,7 +180,7 @@ def update_settings(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_ADMIN)
     s = _get_or_create_settings(db, ws.id)
     for field in (
         "ai_provider", "ai_model", "ai_base_url",
@@ -184,7 +194,7 @@ def update_settings(
     if payload.clear_api_key:
         s.ai_api_key = ""
     elif payload.ai_api_key:
-        s.ai_api_key = payload.ai_api_key.strip()
+        s.ai_api_key = encrypt_secret(payload.ai_api_key.strip())
     db.commit()
     return get_settings(workspace_id=ws.id, user=user, db=db)
 
@@ -195,7 +205,7 @@ def list_team(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_MANAGER)
     members = db.query(TeamMember).filter(TeamMember.workspace_id == ws.id).order_by(TeamMember.id.asc()).all()
     return [
         {
@@ -218,7 +228,7 @@ def invite_member(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_ADMIN)
     if db.query(TeamMember).filter(TeamMember.workspace_id == ws.id, TeamMember.email == payload.email.lower()).first():
         raise HTTPException(status_code=409, detail="That email is already on this team.")
     m = TeamMember(
@@ -227,7 +237,7 @@ def invite_member(
         email=payload.email.strip().lower(),
         role=payload.role,
         permissions=payload.permissions,
-        status="Invited",
+        status=payload.status,
     )
     db.add(m)
     db.commit()
@@ -243,7 +253,7 @@ def update_member(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_ADMIN)
     m = db.query(TeamMember).filter(TeamMember.id == member_id, TeamMember.workspace_id == ws.id).first()
     if not m:
         raise HTTPException(status_code=404, detail="Team member not found.")
@@ -264,7 +274,7 @@ def delete_member(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_ADMIN)
     m = db.query(TeamMember).filter(TeamMember.id == member_id, TeamMember.workspace_id == ws.id).first()
     if not m:
         raise HTTPException(status_code=404, detail="Team member not found.")
@@ -281,7 +291,7 @@ def list_notifications(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_VIEWER)
     rows = db.query(Notification).filter(Notification.workspace_id == ws.id).order_by(Notification.id.desc()).limit(30).all()
     return [
         {
@@ -302,7 +312,7 @@ def mark_all_read(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_VIEWER)
     db.query(Notification).filter(Notification.workspace_id == ws.id).update({"is_read": True})
     db.commit()
     return {"ok": True}
@@ -314,7 +324,9 @@ def load_demo(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_ADMIN)
+    if not settings.DEMO_MODE:
+        raise HTTPException(status_code=403, detail="Demo data seeding is disabled in this environment.")
     seed_workspace_demo_data(db, ws)
     return {"message": "Simulated demo dataset loaded.", "has_demo_data": True}
 
@@ -325,7 +337,7 @@ def clear_demo(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_ADMIN)
     clear_workspace_demo_data(db, ws.id, mark_flag=True)
     return {"message": "Simulated demo data cleared.", "has_demo_data": False}
 
@@ -337,7 +349,7 @@ def global_search(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_VIEWER)
     term = f"%{q.strip()}%"
     results = []
     for c in db.query(Campaign).filter(Campaign.workspace_id == ws.id, Campaign.name.ilike(term)).limit(5).all():

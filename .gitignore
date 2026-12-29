@@ -23,6 +23,8 @@ dist-ssr/
 *.db
 *.sqlite
 *.sqlite3
+*.bak
+backups/
 
 # Logs & OS files
 *.log

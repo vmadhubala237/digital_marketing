@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
-from app.auth import get_current_user, resolve_workspace
+from app.auth import ROLE_ANALYST, ROLE_VIEWER, get_current_user, resolve_workspace
 from app.database import get_db
 from app.models import (
     AIRecommendation,
@@ -41,7 +41,7 @@ def list_reports(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_VIEWER)
     rows = db.query(Report).filter(Report.workspace_id == ws.id).order_by(Report.id.desc()).all()
     return [_serialize(r) for r in rows]
 
@@ -53,7 +53,7 @@ def generate_report(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_ANALYST)
     rtype = payload.report_type
     if payload.date_from and payload.date_to and payload.date_to < payload.date_from:
         raise HTTPException(status_code=400, detail="'Date to' must be on or after 'date from'.")
@@ -151,7 +151,7 @@ def download_pdf(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_VIEWER)
     r = db.query(Report).filter(Report.id == report_id, Report.workspace_id == ws.id).first()
     if not r:
         raise HTTPException(status_code=404, detail="Report not found.")
@@ -171,7 +171,7 @@ def download_csv(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_VIEWER)
     r = db.query(Report).filter(Report.id == report_id, Report.workspace_id == ws.id).first()
     if not r:
         raise HTTPException(status_code=404, detail="Report not found.")
@@ -191,7 +191,7 @@ def delete_report(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_ANALYST)
     r = db.query(Report).filter(Report.id == report_id, Report.workspace_id == ws.id).first()
     if not r:
         raise HTTPException(status_code=404, detail="Report not found.")

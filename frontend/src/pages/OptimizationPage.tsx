@@ -6,7 +6,7 @@ import { apiRequest } from '../lib/api';
 import { AIRecommendation } from '../types';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { DataBadge } from '../components/ui/DataBadge';
-import { EmptyState, LoadingState } from '../components/ui/States';
+import { EmptyState, ErrorState, LoadingState } from '../components/ui/States';
 
 export function OptimizationPage() {
   const { activeWorkspace } = useAuth();
@@ -14,17 +14,22 @@ export function OptimizationPage() {
 
   const [recs, setRecs] = useState<AIRecommendation[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [filterStatus, setFilterStatus] = useState('All');
+  const [outcomeNotes, setOutcomeNotes] = useState<Record<number, string>>({});
 
   const load = useCallback(async () => {
     if (!activeWorkspace) return;
     setLoading(true);
+    setError('');
     try {
       const list = await apiRequest<AIRecommendation[]>(
         `/api/optimization?workspace_id=${activeWorkspace.id}`
       );
       setRecs(list);
+    } catch (err: any) {
+      setError(err.message || 'Failed to load recommendations');
     } finally {
       setLoading(false);
     }
@@ -51,17 +56,24 @@ export function OptimizationPage() {
     }
   };
 
-  const updateStatus = async (id: number, status: 'Accepted' | 'Rejected' | 'Implemented') => {
+  const updateStatus = async (id: number, status: 'Accepted' | 'Rejected' | 'Implemented', actualOutcome?: string) => {
     if (!activeWorkspace) return;
-    const updated = await apiRequest<AIRecommendation>(
-      `/api/optimization/${id}/status?workspace_id=${activeWorkspace.id}`,
-      {
-        method: 'PUT',
-        body: JSON.stringify({ status }),
-      }
-    );
-    setRecs((prev) => prev.map((r) => (r.id === id ? updated : r)));
-    showToast(`Recommendation marked as ${status} (no budgets auto-changed)`, 'success');
+    try {
+      const updated = await apiRequest<AIRecommendation>(
+        `/api/optimization/${id}/status?workspace_id=${activeWorkspace.id}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            status,
+            ...(actualOutcome !== undefined ? { actual_outcome: actualOutcome } : {}),
+          }),
+        }
+      );
+      setRecs((prev) => prev.map((r) => (r.id === id ? updated : r)));
+      showToast(`Recommendation marked as ${status} (no budgets auto-changed)`, 'success');
+    } catch (err: any) {
+      showToast(err.message || 'Could not update recommendation status', 'error');
+    }
   };
 
   const visible = filterStatus === 'All' ? recs : recs.filter((r) => r.status === filterStatus);
@@ -111,6 +123,8 @@ export function OptimizationPage() {
 
       {loading ? (
         <LoadingState message="Analyzing campaign performance anomalies..." />
+      ) : error ? (
+        <ErrorState message={error} onRetry={load} />
       ) : visible.length === 0 ? (
         <EmptyState
           icon={Zap}
@@ -129,6 +143,11 @@ export function OptimizationPage() {
                     <span className="text-[11px] font-semibold text-[#8b5cf6]">{r.category}</span>
                     <StatusBadge label={r.priority} />
                     <StatusBadge label={r.status} />
+                    {r.confidence_level && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-sky-500/10 text-sky-400 border border-sky-500/25">
+                        Confidence: {r.confidence_level}
+                      </span>
+                    )}
                   </div>
                   <h3 className="text-base font-bold">{r.title}</h3>
                   <div className="text-[11px] text-[var(--text-muted)] mt-0.5">Target: {r.campaign_name}</div>
@@ -152,15 +171,28 @@ export function OptimizationPage() {
                     </>
                   )}
                   {r.status === 'Accepted' && (
-                    <button
-                      onClick={() => updateStatus(r.id, 'Implemented')}
-                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#14d9c5]/15 text-[#14d9c5] border border-[#14d9c5]/30 cursor-pointer"
-                    >
-                      Mark Implemented
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        className="mm-input py-1 text-xs w-52"
+                        placeholder="Observed outcome (optional)"
+                        value={outcomeNotes[r.id] ?? ''}
+                        onChange={(e) => setOutcomeNotes((p) => ({ ...p, [r.id]: e.target.value }))}
+                      />
+                      <button
+                        onClick={() => updateStatus(r.id, 'Implemented', outcomeNotes[r.id] || '')}
+                        className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#14d9c5]/15 text-[#14d9c5] border border-[#14d9c5]/30 cursor-pointer"
+                      >
+                        Mark Implemented
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>
+              {r.actual_outcome && (
+                <div className="text-xs px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">
+                  <strong>Actual Outcome:</strong> {r.actual_outcome}
+                </div>
+              )}
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
                 <div className="mm-card-elevated p-3">

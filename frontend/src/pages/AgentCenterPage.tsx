@@ -35,6 +35,22 @@ export function AgentCenterPage() {
   ]);
   const [launching, setLaunching] = useState(false);
 
+  useEffect(() => {
+    if (!activeWorkspace || !selectedRun || selectedRun.status !== 'Running') return;
+    const timer = setInterval(async () => {
+      try {
+        const updated = await apiRequest<AgentRun>(
+          `/api/agents/runs/${selectedRun.id}?workspace_id=${activeWorkspace.id}`
+        );
+        setSelectedRun(updated);
+        setRuns((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      } catch {
+        // ignore transient poll error
+      }
+    }, 800);
+    return () => clearInterval(timer);
+  }, [activeWorkspace, selectedRun]);
+
   const load = useCallback(async () => {
     if (!activeWorkspace) return;
     const [d, r] = await Promise.all([
@@ -71,12 +87,13 @@ export function AgentCenterPage() {
             objective,
             selected_agents: selectedAgents,
             require_approval_gate: requireApproval,
+            run_in_background: true,
           }),
         }
       );
       setRuns((prev) => [run, ...prev]);
       setSelectedRun(run);
-      showToast(`Agent workflow #${run.id} executed (${run.status})`, 'success');
+      showToast(`Agent workflow #${run.id} launched (${run.status})`, 'success');
     } catch (err: any) {
       showToast(err.message, 'error');
     } finally {
@@ -253,6 +270,12 @@ export function AgentCenterPage() {
                 <p className="text-[11px] text-[var(--text-secondary)] line-clamp-2">
                   {t?.current_task || 'Standing by for orchestrator task.'}
                 </p>
+                {t?.input_context && (t.input_context.duration_ms !== undefined || t.input_context.attempts !== undefined) && (
+                  <div className="text-[10px] text-[var(--text-muted)]">
+                    Attempts: {t.input_context.attempts ?? 1}
+                    {t.input_context.duration_ms !== undefined ? ` · ${t.input_context.duration_ms} ms` : ''}
+                  </div>
+                )}
 
                 {t?.error_message && (
                   <p className="text-[10px] text-rose-400 bg-rose-500/10 p-2 rounded">{t.error_message}</p>

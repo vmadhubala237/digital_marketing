@@ -24,20 +24,38 @@ CAMPAIGN_STATUS = "^(Draft|Active|Paused|Completed|Scheduled)$"
 EMAIL = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 
 
+def _strong_password(v: str) -> str:
+    if len(v) < 8:
+        raise ValueError("Password must be at least 8 characters long.")
+    if not any(ch.isalpha() for ch in v) or not any(ch.isdigit() for ch in v):
+        raise ValueError("Password must include at least one letter and one number.")
+    return v
+
+
 # -------- Auth --------
 class RegisterRequest(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=120)
-    email: str = Field(..., min_length=5, max_length=180)
-    password: str = Field(..., min_length=6, max_length=128)
+    email: str = Field(..., min_length=5, max_length=180, pattern=EMAIL)
+    password: str = Field(..., min_length=8, max_length=128)
     company_name: str = Field(..., min_length=2, max_length=160)
     industry: str = Field(default="SaaS & Technology", max_length=120)
     job_title: str = Field(default="Marketing Director", max_length=120)
     load_demo_data: bool = True
 
+    _pw = field_validator("password")(_strong_password)
+
 
 class LoginRequest(BaseModel):
     email: str = Field(..., min_length=4, max_length=180)
     password: str = Field(..., min_length=1, max_length=128)
+
+
+class RefreshTokenRequest(BaseModel):
+    refresh_token: str = Field(..., min_length=20, max_length=512)
+
+
+class LogoutRequest(BaseModel):
+    refresh_token: Optional[str] = Field(default=None, max_length=512)
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -49,7 +67,9 @@ class ProfileUpdateRequest(BaseModel):
 
 class PasswordUpdateRequest(BaseModel):
     current_password: str = Field(..., min_length=1)
-    new_password: str = Field(..., min_length=6, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+    _pw = field_validator("new_password")(_strong_password)
 
 
 # -------- Workspace & Settings --------
@@ -77,14 +97,15 @@ class WorkspaceUpdate(Clean):
 class TeamMemberCreate(Clean):
     name: str = Field(..., min_length=2, max_length=120)
     email: str = Field(..., max_length=180, pattern=EMAIL)
-    role: str = Field(default="Marketer")
+    role: str = Field(default="Marketer", pattern="^(Admin|Manager|Marketer|Analyst|Viewer)$")
     permissions: list[str] = Field(default_factory=lambda: ["view_analytics", "edit_campaigns"])
+    status: str = Field(default="Invited", pattern="^(Active|Invited)$")
 
 
 class TeamMemberUpdate(BaseModel):
-    role: Optional[str] = None
+    role: Optional[str] = Field(default=None, pattern="^(Admin|Manager|Marketer|Analyst|Viewer)$")
     permissions: Optional[list[str]] = None
-    status: Optional[str] = None
+    status: Optional[str] = Field(default=None, pattern="^(Active|Invited)$")
 
 
 class SettingsUpdate(BaseModel):
@@ -189,17 +210,28 @@ class StrategyUpdateRequest(BaseModel):
 
 
 # -------- AI Content Studio --------
-class ContentGenerateRequest(BaseModel):
-    product_service: str = Field(..., min_length=1)
-    content_type: str = Field(..., min_length=1)
-    target_audience: str = Field(..., min_length=1)
-    platform: str = "Instagram"
-    brand_tone: str = "Professional"
-    language: str = "English"
-    content_length: str = "Medium"
-    marketing_objective: str = "Engagement"
+class ContentGenerateRequest(Clean):
+    product_service: str = Field(..., min_length=1, max_length=200)
+    content_type: str = Field(..., min_length=1, max_length=80)
+    target_audience: str = Field(default="Target customers", min_length=1, max_length=240)
+    platform: str = Field(default="Instagram", max_length=60)
+    brand_tone: str = Field(default="Professional", max_length=60)
+    secondary_tones: list[str] = Field(default_factory=list)
+    language: str = Field(default="English")
+    content_length: str = Field(default="Medium", pattern="^(Short|Medium|Long)$")
+    marketing_objective: str = Field(default="Engagement", max_length=80)
     keywords: str = ""
     variations_count: int = Field(default=3, ge=1, le=5)
+    extra_fields: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("language")
+    @classmethod
+    def valid_language(cls, v: str) -> str:
+        norm = (v or "English").strip().lower()
+        mapping = {"english": "English", "tanglish": "Tanglish", "tamil": "Tamil"}
+        if norm not in mapping:
+            raise ValueError("Language must be English, Tanglish, or Tamil.")
+        return mapping[norm]
 
 
 class ContentSaveRequest(Clean):
@@ -215,6 +247,8 @@ class ContentSaveRequest(Clean):
     body: str = Field(..., min_length=1)
     variations: list[str] = Field(default_factory=list)
     hashtags: list[str] = Field(default_factory=list)
+    extra_fields: dict[str, Any] = Field(default_factory=dict)
+    structured_variations: list[dict[str, Any]] = Field(default_factory=list)
     status: str = "Draft"
     generation_mode: str = "local_engine"
 
@@ -225,6 +259,7 @@ class ContentUpdateRequest(BaseModel):
     status: Optional[str] = None
     hashtags: Optional[list[str]] = None
     variations: Optional[list[str]] = None
+    structured_variations: Optional[list[dict[str, Any]]] = None
 
 
 # -------- Calendar --------
@@ -301,14 +336,26 @@ class CompetitorUpdate(Clean):
 # -------- Optimization --------
 class RecommendationStatusUpdate(BaseModel):
     status: str = Field(..., pattern="^(Pending|Accepted|Rejected|Implemented)$")
+    actual_outcome: Optional[str] = Field(default=None, max_length=500)
+
+
+class CampaignReportRecUpdate(Clean):
+    approval_status: Optional[str] = Field(default=None, pattern="^(Pending|Approved|Rejected)$")
+    implementation_status: Optional[str] = Field(default=None, pattern="^(Not Started|In Progress|Implemented)$")
+    recommended_action: Optional[str] = Field(default=None, min_length=3, max_length=1500)
+    expected_impact: Optional[str] = Field(default=None, max_length=300)
+    priority: Optional[str] = Field(default=None, pattern="^(High|Medium|Low)$")
+    notes: Optional[str] = Field(default=None, max_length=1000)
+    actual_outcome: Optional[str] = Field(default=None, max_length=1000)
 
 
 # -------- Agents --------
 class AgentRunRequest(Clean):
-    user_request: str = Field(..., min_length=3)
-    objective: str = "Full Campaign Intelligence"
+    user_request: str = Field(..., min_length=3, max_length=3000)
+    objective: str = Field(default="Full Campaign Intelligence", max_length=120)
     selected_agents: list[str] = Field(default_factory=list)
     require_approval_gate: bool = True
+    run_in_background: bool = False
 
 
 class AgentApprovalRequest(BaseModel):
@@ -343,3 +390,4 @@ class AssistantChatRequest(Clean):
     message: str = Field(..., min_length=1, max_length=2000)
     campaign_id: Optional[int] = None
     current_page: str = "overview"
+    session_id: str = Field(default="default", min_length=1, max_length=64)

@@ -21,6 +21,7 @@ export interface Workspace {
   timezone: string;
   plan: string;
   has_demo_data: boolean;
+  workspace_role?: string;
 }
 
 export interface KpiSet {
@@ -112,6 +113,8 @@ export interface GeneratedContent {
   body: string;
   variations: string[];
   hashtags: string[];
+  extra_fields?: Record<string, any>;
+  structured_variations?: any[];
   status: string;
   generation_mode: string;
   is_demo: boolean;
@@ -180,6 +183,8 @@ export interface AIRecommendation {
   evidence: string;
   suggested_improvement: string;
   expected_impact: string;
+  confidence_level?: string;
+  actual_outcome?: string;
   priority: 'High' | 'Medium' | 'Low';
   status: 'Pending' | 'Accepted' | 'Rejected' | 'Implemented';
   is_demo: boolean;

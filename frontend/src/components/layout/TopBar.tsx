@@ -87,6 +87,7 @@ export function TopBar({ onOpenMobileMenu }: { onOpenMobileMenu: () => void }) {
       <div className="flex items-center gap-3 min-w-0">
         <button
           onClick={onOpenMobileMenu}
+          aria-label="Open navigation menu"
           className="lg:hidden p-2 rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-surface-elevated)] cursor-pointer"
         >
           <Menu className="w-5 h-5" />
@@ -191,6 +192,7 @@ export function TopBar({ onOpenMobileMenu }: { onOpenMobileMenu: () => void }) {
       <div className="flex items-center gap-1.5">
         <button
           onClick={toggleTheme}
+          aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
           title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
           className="p-2 rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-surface-elevated)] cursor-pointer"
         >
@@ -199,6 +201,7 @@ export function TopBar({ onOpenMobileMenu }: { onOpenMobileMenu: () => void }) {
 
         <button
           onClick={() => setHelpOpen(true)}
+          aria-label="Open Help Center"
           title="Help Center"
           className="p-2 rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-surface-elevated)] cursor-pointer"
         >
@@ -208,6 +211,7 @@ export function TopBar({ onOpenMobileMenu }: { onOpenMobileMenu: () => void }) {
         {/* Notifications */}
         <div className="relative">
           <button
+            aria-label="Open notifications"
             onClick={() => {
               setNotifOpen((v) => !v);
               setWsOpen(false);

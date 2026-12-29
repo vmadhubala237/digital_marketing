@@ -10,6 +10,7 @@ import { LoginPage } from './pages/LoginPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { MarketingStudioPage } from './pages/MarketingStudioPage';
 import { CampaignsPage } from './pages/CampaignsPage';
+import { CampaignOptimizationPage } from './pages/CampaignOptimizationPage';
 import { CampaignDetailPage } from './pages/CampaignDetailPage';
 import { ContentStudioPage } from './pages/ContentStudioPage';
 import { ContentCalendarPage } from './pages/ContentCalendarPage';
@@ -36,6 +37,7 @@ function ProtectedRoutes() {
       <Routes>
         <Route path="/" element={<OverviewPage />} />
         <Route path="/studio" element={<MarketingStudioPage />} />
+        <Route path="/campaign-optimization" element={<CampaignOptimizationPage />} />
         <Route path="/campaigns" element={<CampaignsPage />} />
         <Route path="/campaigns/:id" element={<CampaignDetailPage />} />
         <Route path="/content" element={<ContentStudioPage />} />

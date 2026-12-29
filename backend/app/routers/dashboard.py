@@ -3,7 +3,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.auth import get_current_user, resolve_workspace
+from app.auth import ROLE_VIEWER, get_current_user, resolve_workspace
 from app.database import get_db
 from app.models import AIRecommendation, CalendarEvent, Notification, User
 from app.services.analytics import aggregate_analytics
@@ -21,7 +21,7 @@ def get_overview_dashboard(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_VIEWER)
     agg = aggregate_analytics(db, ws.id, date_from, date_to, platform, campaign_id)
 
     recs = (

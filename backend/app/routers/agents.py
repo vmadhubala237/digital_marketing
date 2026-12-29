@@ -1,12 +1,19 @@
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app.auth import get_current_user, resolve_workspace
+from app.auth import ROLE_EDITOR, ROLE_MANAGER, ROLE_VIEWER, get_current_user, resolve_workspace
 from app.database import get_db
 from app.models import AgentLog, AgentRun, AgentTask, User, WorkspaceSetting
 from app.schemas import AgentApprovalRequest, AgentRunRequest
-from app.services.agents import AGENT_DEFINITIONS, retry_agent_task, run_multi_agent_workflow
+from app.services.agents import (
+    AGENT_DEFINITIONS,
+    create_agent_run_record,
+    execute_agent_run_background,
+    retry_agent_task,
+    run_multi_agent_workflow,
+)
 
 router = APIRouter(prefix="/api/agents", tags=["AI Agent Command Center"])
 
@@ -65,20 +72,52 @@ def list_runs(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_VIEWER)
     rows = db.query(AgentRun).filter(AgentRun.workspace_id == ws.id).order_by(AgentRun.id.desc()).limit(25).all()
     return [_serialize_run(r) for r in rows]
+
+
+@router.get("/runs/{run_id}")
+def get_run_detail(
+    run_id: int,
+    workspace_id: int = Query(...),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_VIEWER)
+    run = db.query(AgentRun).filter(AgentRun.id == run_id, AgentRun.workspace_id == ws.id).first()
+    if not run:
+        raise HTTPException(status_code=404, detail="Agent run not found.")
+    return _serialize_run(run)
 
 
 @router.post("/runs")
 def trigger_run(
     payload: AgentRunRequest,
+    background_tasks: BackgroundTasks,
     workspace_id: int = Query(...),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_EDITOR)
     ws_s = db.query(WorkspaceSetting).filter(WorkspaceSetting.workspace_id == ws.id).first()
+    if ws_s:
+        ws_s.ai_credits_used = (ws_s.ai_credits_used or 0) + 18
+        db.commit()
+
+    if payload.run_in_background:
+        run, _ = create_agent_run_record(
+            db=db,
+            workspace=ws,
+            ws_settings=ws_s,
+            user_request=payload.user_request.strip(),
+            objective=payload.objective,
+            selected_agents=payload.selected_agents or None,
+            require_approval_gate=payload.require_approval_gate,
+        )
+        background_tasks.add_task(execute_agent_run_background, db.get_bind(), run.id, ws.id)
+        return JSONResponse(status_code=202, content=_serialize_run(run))
+
     run = run_multi_agent_workflow(
         db=db,
         workspace=ws,
@@ -88,9 +127,6 @@ def trigger_run(
         selected_agents=payload.selected_agents or None,
         require_approval_gate=payload.require_approval_gate,
     )
-    if ws_s:
-        ws_s.ai_credits_used = (ws_s.ai_credits_used or 0) + 18
-        db.commit()
     return _serialize_run(run)
 
 
@@ -101,7 +137,7 @@ def retry_task(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_EDITOR)
     task = db.query(AgentTask).filter(AgentTask.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail="Agent task not found.")
@@ -122,7 +158,7 @@ def approve_task(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ws = resolve_workspace(db, user, workspace_id)
+    ws = resolve_workspace(db, user, workspace_id, allowed_roles=ROLE_MANAGER)
     task = db.query(AgentTask).filter(AgentTask.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail="Agent task not found.")
@@ -147,7 +183,7 @@ def approve_task(
         message=task.current_task,
     ))
     if all(t.status in ("Completed", "Failed") for t in run.tasks):
-        run.status = "Completed" if all(t.status == "Completed" for t in run.tasks) else "Completed"
+        run.status = "Completed" if all(t.status == "Completed" for t in run.tasks) else "Failed"
         run.completed_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(run)
